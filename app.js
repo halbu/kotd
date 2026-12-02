@@ -62,9 +62,78 @@ const SCALE_TYPES = [
   { name: 'melodic minor', lower: [2],       signature: 'm' },
 ];
 
-const SCALE_STAFF_WIDTH = 380;   // unscaled size of one grand staff
-const SCALE_STAFF_HEIGHT = 185;
-const SCALE_STAFF_ZOOM = 0.8;
+// Standard one-octave piano fingerings (stretched to two octaves when drawn), ascending, as right hand / left hand.
+// The thumb only ever falls on a white key. C# and F# major use the Db and Gb
+// fingerings (same keys). Melodic minor uses the ascending fingering, since
+// the jazz form doesn't change on the way down.
+const FINGERINGS = {
+  'major': {
+    'C':  ['12312345', '54321321'],
+    'G':  ['12312345', '54321321'],
+    'D':  ['12312345', '54321321'],
+    'A':  ['12312345', '54321321'],
+    'E':  ['12312345', '54321321'],
+    'B':  ['12312345', '43214321'],
+    'F#': ['23412312', '43213214'],
+    'C#': ['23123412', '32143213'],
+    'F':  ['12341234', '54321321'],
+    'Bb': ['21231234', '32143213'],
+    'Eb': ['31234123', '32143213'],
+    'Ab': ['34123123', '32143213'],
+  },
+  'minor': {
+    'C':  ['12312345', '54321321'],
+    'G':  ['12312345', '54321321'],
+    'D':  ['12312345', '54321321'],
+    'A':  ['12312345', '54321321'],
+    'E':  ['12312345', '54321321'],
+    'B':  ['12312345', '43214321'],
+    'F#': ['34123123', '43213214'],
+    'C#': ['34123123', '32143213'],
+    'F':  ['12341234', '54321321'],
+    'Bb': ['21231234', '21321432'],
+    'Eb': ['31234123', '21432132'],
+    'Ab': ['34123123', '32132143'],
+  },
+  'melodic minor': {
+    'C':  ['12312345', '54321321'],
+    'G':  ['12312345', '54321321'],
+    'D':  ['12312345', '54321321'],
+    'A':  ['12312345', '54321321'],
+    'E':  ['12312345', '54321321'],
+    'B':  ['12312345', '43214321'],
+    'F#': ['23123412', '43213214'],
+    'C#': ['23123412', '32143213'],
+    'F':  ['12341234', '54321321'],
+    'Bb': ['21231234', '21321432'],
+    'Eb': ['31234123', '21432132'],
+    'Ab': ['34123123', '32132143'],
+  },
+};
+
+const SCALE_STAFF_WIDTH = 600;   // unscaled size of one grand staff
+const SCALE_STAFF_HEIGHT = 295;
+const SCALE_STAFF_ZOOM = 0.72;
+
+// Middle line of each staff, counted in letter steps (C0 = 0): B4 and D3.
+const TREBLE_MIDDLE = 4 * 7 + 6;
+const BASS_MIDDLE = 3 * 7 + 1;
+
+// Starting octave that centres a two-octave scale on a staff, so it needs as
+// few ledger lines as possible (three at most).
+function centredOctave(letterIndex, staffMiddle) {
+  return Math.round((staffMiddle - 7 - letterIndex) / 7);
+}
+
+// Stretch a one-octave fingering to two octaves. The first octave's pattern
+// repeats; only the middle tonic changes. In the right hand, scales that start
+// on the thumb cross back to it there; the others keep the finger the
+// one-octave version ends on (e.g. Bb major: 4). In the left hand the middle
+// tonic always takes the one-octave top finger.
+function twoOctaveFingering(fingers, rightHand) {
+  const middle = rightHand && fingers[0] === '1' ? '1' : fingers[7];
+  return fingers.slice(0, 7) + middle + fingers.slice(1, 7) + fingers[7];
+}
 
 // Split 'Eb4' into { letter: 'E', acc: 'b', octave: '4' }.
 function parseScaleNote(note) {
@@ -112,8 +181,8 @@ function renderScales() {
     const context = renderer.getContext();
     context.scale(SCALE_STAFF_ZOOM, SCALE_STAFF_ZOOM);
 
-    const treble = new Stave(20, 0, SCALE_STAFF_WIDTH - 30);
-    const bass = new Stave(20, 85, SCALE_STAFF_WIDTH - 30);
+    const treble = new Stave(20, 30, SCALE_STAFF_WIDTH - 30);
+    const bass = new Stave(20, 150, SCALE_STAFF_WIDTH - 30);
     treble.addClef('treble').addKeySignature(signatureKey);
     bass.addClef('bass').addKeySignature(signatureKey);
     treble.setContext(context).draw();
@@ -122,19 +191,22 @@ function renderScales() {
     new StaveConnector(treble, bass).setType('singleLeft').setContext(context).draw();
     new StaveConnector(treble, bass).setType('singleRight').setContext(context).draw();
 
-    // The left hand plays an octave or two lower, keeping it on the bass staff
-    // with at most one ledger line.
-    const lhShift = 'CD'.includes(tonic[0]) ? 1 : 2;
-    const makeNotes = (clef, shift) => scale.map((n) => {
-      const key = `${n.letter.toLowerCase()}/${Number(n.octave) - shift}`;
-      const note = new StaveNote({ clef, keys: [key], duration: '8' });
-      if (n.acc !== sigAcc[n.letter]) {
-        note.addModifier(new Accidental(n.acc || 'n'));
-      }
-      return note;
-    });
-    const rhNotes = makeNotes('treble', 0);
-    const lhNotes = makeNotes('bass', lhShift);
+    // Two octaves (15 notes) per hand, each centred on its own staff.
+    const tonicLetter = LETTERS.indexOf(tonic[0]);
+    const makeNotes = (clef, staffMiddle) => {
+      const start = centredOctave(tonicLetter, staffMiddle);
+      return Array.from({ length: 15 }, (_, i) => {
+        const n = scale[i % 7];
+        const octave = start + Math.floor((tonicLetter + i) / 7);
+        const note = new StaveNote({ clef, keys: [`${n.letter.toLowerCase()}/${octave}`], duration: '8' });
+        if (n.acc !== sigAcc[n.letter]) {
+          note.addModifier(new Accidental(n.acc || 'n'));
+        }
+        return note;
+      });
+    };
+    const rhNotes = makeNotes('treble', TREBLE_MIDDLE);
+    const lhNotes = makeNotes('bass', BASS_MIDDLE);
 
     const beams = [rhNotes, lhNotes].flatMap((notes) =>
       Beam.generateBeams(notes, { groups: [new Fraction(4, 8)] }));
@@ -147,7 +219,27 @@ function renderScales() {
     rh.draw(context, treble);
     lh.draw(context, bass);
     beams.forEach((beam) => beam.setContext(context).draw());
+
+    // Fingerings in one straight row per hand: above everything in the right
+    // hand, below everything in the left.
+    const [rhFingers, lhFingers] = FINGERINGS[type.name][tonic];
+    drawFingerRow(context, rhNotes, twoOctaveFingering(rhFingers, true), true);
+    drawFingerRow(context, lhNotes, twoOctaveFingering(lhFingers, false), false);
   });
+}
+
+function drawFingerRow(context, notes, fingers, above) {
+  const boxes = notes.map((note) => note.getBoundingBox());
+  const y = above
+    ? Math.min(...boxes.map((b) => b.getY())) - 6
+    : Math.max(...boxes.map((b) => b.getY() + b.getH())) + 14;
+  context.save();
+  context.setFont('Arial', 12);
+  notes.forEach((note, i) => {
+    const x = (note.getNoteHeadBeginX() + note.getNoteHeadEndX()) / 2;
+    context.fillText(fingers[i], x - 3.5, y);
+  });
+  context.restore();
 }
 
 // Check every minute whether the date has rolled over.
