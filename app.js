@@ -49,76 +49,80 @@ function renderToday() {
   renderedDate = dateString;
 
   updateDisplay(today);
-  vexflowRender();
+  renderScales();
   addChordProg();
 }
 
-function vexflowRender() {
-  const { Renderer, Stave, StaveNote, Voice, Formatter, Accidental } = Vex.Flow;
-  
-  // Create an SVG renderer and attach it to the DIV element named "output".
-  const div = document.getElementById("output");
-  div.innerHTML = '';
-  const renderer = new Renderer(div, Renderer.Backends.SVG);
-  renderer.resize(500, 150);
-  const context = renderer.getContext();
+// The three scales shown for the day's tonic. Each is the major scale with
+// some degrees (0-based) lowered a semitone. Melodic minor is the jazz form:
+// the same notes ascending and descending.
+const SCALE_TYPES = [
+  { name: 'major',         lower: [],        signature: '' },
+  { name: 'minor',         lower: [2, 5, 6], signature: 'm' },
+  { name: 'melodic minor', lower: [2],       signature: 'm' },
+];
 
-  // Create a stave of width 400 at position 10, 40 on the canvas.
-  const stave = new Stave(10, 40, 400);
+// Split 'Eb4' into { letter: 'E', acc: 'b', octave: '4' }.
+function parseScaleNote(note) {
+  const m = note.match(/^([A-G])([#b]*)(\d)$/);
+  return { letter: m[1], acc: m[2], octave: m[3] };
+}
 
-  const todaysKey = document.getElementById('key-display').textContent;
+function lowerNote(n) {
+  return { ...n, acc: n.acc.endsWith('#') ? n.acc.slice(0, -1) : n.acc + 'b' };
+}
 
-  // Add a clef and time signature.
-  stave.addClef("treble").addTimeSignature("4/4").addKeySignature(todaysKey);
+// Draw the major, natural minor and melodic minor scales on the day's tonic,
+// each on its own staff with its own key signature.
+function renderScales() {
+  const { Renderer, Stave, StaveNote, Voice, Formatter, Accidental, Beam, Fraction } = Vex.Flow;
+  const tonic = document.getElementById('key-display').textContent.replace(/m$/, '');
+  const [majorScale] = generateScale(tonic);
+  const major = majorScale.map(parseScaleNote);
 
-  // Connect it to the rendering context and draw!
-  stave.setContext(context).draw();
+  const out = document.getElementById('output');
+  out.innerHTML = '';
 
-  // Create the notes
-  // Get the scale array from the key.js file
-  const [scale, accs] = generateScale(todaysKey);
-  
-  // console.log(`noteAndAccidentals: ${noteAndAccidentals}`);
-  console.log(`ACCS: ${accs}`);
+  SCALE_TYPES.forEach((type) => {
+    const scale = major.map((n, i) => (type.lower.includes(i % 7) ? lowerNote(n) : n));
+    const signatureKey = tonic + type.signature;
 
-  for (var i=0; i != scale.length; i++){
-    // Add a forward-slash before the final character of scale[i]
-    scale[i] = scale[i].slice(0, -1) + "/" + scale[i].slice(-1);
-  }
+    // What the key signature already says for each letter, so only notes that
+    // differ from it get an accidental (including naturals).
+    const sigAcc = {};
+    major.slice(0, 7).forEach((n, i) => {
+      const sigNote = type.signature && [2, 5, 6].includes(i) ? lowerNote(n) : n;
+      sigAcc[sigNote.letter] = sigNote.acc;
+    });
 
-  const notes = [];
+    const block = document.createElement('div');
+    block.className = 'scale-block';
+    block.innerHTML = `<div class="scale-name">${tonic} ${type.name}</div>`;
+    const staffEl = document.createElement('div');
+    block.appendChild(staffEl);
+    out.appendChild(block);
 
-  for (var i = 0; i != scale.length; i++) {
-    
-    const [noteAndAccidentals, octave] = scale[i].split('/');
-    let note, accidentals = '';
+    const renderer = new Renderer(staffEl, Renderer.Backends.SVG);
+    renderer.resize(420, 120);
+    const context = renderer.getContext();
+    const stave = new Stave(10, 10, 400);
+    stave.addClef('treble').addKeySignature(signatureKey);
+    stave.setContext(context).draw();
 
-    if (noteAndAccidentals.length > 1) {
-      [note, accidentals] = [noteAndAccidentals[0], noteAndAccidentals.slice(1)];
-      if (accs.includes(noteAndAccidentals)) {
-        notes.push(new StaveNote({ keys: [`${note.toLowerCase()}/${octave}`], duration: "8" }))
-      } else {
-        notes.push(new StaveNote({ keys: [`${note.toLowerCase()}/${octave}`], duration: "8" }).addModifier(new Accidental(accidentals)))
+    const notes = scale.map((n) => {
+      const note = new StaveNote({ keys: [`${n.letter.toLowerCase()}/${n.octave}`], duration: '8' });
+      if (n.acc !== sigAcc[n.letter]) {
+        note.addModifier(new Accidental(n.acc || 'n'));
       }
-    } else {
-      notes.push(new StaveNote({ keys: [`${noteAndAccidentals.toLowerCase()}/${octave}`], duration: "8" }))
-    }
-  }
+      return note;
+    });
 
-  const beams = Vex.Flow.Beam.generateBeams(notes, {groups : [ new Vex.Flow.Fraction(4,4) ]});
-
-  // Create a voice in 4/4 and add above notes
-  const voice = new Voice({ num_beats: 4, beat_value: 4 }).setStrict(false);
-  voice.addTickables(notes);
-
-  // Format and justify the notes to 400 pixels.
-  new Formatter().joinVoices([voice]).format([voice],275);
-
-  // Render voice
-  voice.draw(context, stave);
-  
-  beams.forEach(function(beam){
-    beam.setContext(context).draw();
+    const beams = Beam.generateBeams(notes, { groups: [new Fraction(4, 8)] });
+    const voice = new Voice({ num_beats: 4, beat_value: 4 }).setStrict(false);
+    voice.addTickables(notes);
+    new Formatter().joinVoices([voice]).formatToStave([voice], stave);
+    voice.draw(context, stave);
+    beams.forEach((beam) => beam.setContext(context).draw());
   });
 }
 

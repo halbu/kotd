@@ -158,6 +158,22 @@ body {
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
 }
 
+#output {
+    margin-top: 20px;
+}
+
+.scale-block {
+    margin-top: 8px;
+}
+
+.scale-name {
+    margin-left: 14px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #555;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
 .container {
     text-align: center;
     padding: 20px;
