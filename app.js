@@ -62,6 +62,10 @@ const SCALE_TYPES = [
   { name: 'melodic minor', lower: [2],       signature: 'm' },
 ];
 
+const SCALE_STAFF_WIDTH = 380;   // unscaled size of one grand staff
+const SCALE_STAFF_HEIGHT = 185;
+const SCALE_STAFF_ZOOM = 0.8;
+
 // Split 'Eb4' into { letter: 'E', acc: 'b', octave: '4' }.
 function parseScaleNote(note) {
   const m = note.match(/^([A-G])([#b]*)(\d)$/);
@@ -73,9 +77,9 @@ function lowerNote(n) {
 }
 
 // Draw the major, natural minor and melodic minor scales on the day's tonic,
-// each on its own staff with its own key signature.
+// each on its own grand staff (both hands) with its own key signature.
 function renderScales() {
-  const { Renderer, Stave, StaveNote, Voice, Formatter, Accidental, Beam, Fraction } = Vex.Flow;
+  const { Renderer, Stave, StaveConnector, StaveNote, Voice, Formatter, Accidental, Beam, Fraction } = Vex.Flow;
   const tonic = document.getElementById('key-display').textContent.replace(/m$/, '');
   const [majorScale] = generateScale(tonic);
   const major = majorScale.map(parseScaleNote);
@@ -102,26 +106,46 @@ function renderScales() {
     block.appendChild(staffEl);
     out.appendChild(block);
 
+    // Drawn at full size, then scaled down to save room on the page.
     const renderer = new Renderer(staffEl, Renderer.Backends.SVG);
-    renderer.resize(420, 120);
+    renderer.resize(SCALE_STAFF_WIDTH * SCALE_STAFF_ZOOM, SCALE_STAFF_HEIGHT * SCALE_STAFF_ZOOM);
     const context = renderer.getContext();
-    const stave = new Stave(10, 10, 400);
-    stave.addClef('treble').addKeySignature(signatureKey);
-    stave.setContext(context).draw();
+    context.scale(SCALE_STAFF_ZOOM, SCALE_STAFF_ZOOM);
 
-    const notes = scale.map((n) => {
-      const note = new StaveNote({ keys: [`${n.letter.toLowerCase()}/${n.octave}`], duration: '8' });
+    const treble = new Stave(20, 0, SCALE_STAFF_WIDTH - 30);
+    const bass = new Stave(20, 85, SCALE_STAFF_WIDTH - 30);
+    treble.addClef('treble').addKeySignature(signatureKey);
+    bass.addClef('bass').addKeySignature(signatureKey);
+    treble.setContext(context).draw();
+    bass.setContext(context).draw();
+    new StaveConnector(treble, bass).setType('brace').setContext(context).draw();
+    new StaveConnector(treble, bass).setType('singleLeft').setContext(context).draw();
+    new StaveConnector(treble, bass).setType('singleRight').setContext(context).draw();
+
+    // The left hand plays an octave or two lower, keeping it on the bass staff
+    // with at most one ledger line.
+    const lhShift = 'CD'.includes(tonic[0]) ? 1 : 2;
+    const makeNotes = (clef, shift) => scale.map((n) => {
+      const key = `${n.letter.toLowerCase()}/${Number(n.octave) - shift}`;
+      const note = new StaveNote({ clef, keys: [key], duration: '8' });
       if (n.acc !== sigAcc[n.letter]) {
         note.addModifier(new Accidental(n.acc || 'n'));
       }
       return note;
     });
+    const rhNotes = makeNotes('treble', 0);
+    const lhNotes = makeNotes('bass', lhShift);
 
-    const beams = Beam.generateBeams(notes, { groups: [new Fraction(4, 8)] });
-    const voice = new Voice({ num_beats: 4, beat_value: 4 }).setStrict(false);
-    voice.addTickables(notes);
-    new Formatter().joinVoices([voice]).formatToStave([voice], stave);
-    voice.draw(context, stave);
+    const beams = [rhNotes, lhNotes].flatMap((notes) =>
+      Beam.generateBeams(notes, { groups: [new Fraction(4, 8)] }));
+    const rh = new Voice({ num_beats: 4, beat_value: 4 }).setStrict(false).addTickables(rhNotes);
+    const lh = new Voice({ num_beats: 4, beat_value: 4 }).setStrict(false).addTickables(lhNotes);
+    const formatter = new Formatter();
+    formatter.joinVoices([rh]);
+    formatter.joinVoices([lh]);
+    formatter.formatToStave([rh, lh], treble);
+    rh.draw(context, treble);
+    lh.draw(context, bass);
     beams.forEach((beam) => beam.setContext(context).draw());
   });
 }
